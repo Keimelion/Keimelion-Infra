@@ -9,13 +9,19 @@ caller: its `release.yml` publishes to npmjs instead
 
 | In each app repo | Calls (here) | Role |
 |---|---|---|
-| `ci.yml` (PR → dev/main, push dev) | `node-ci.yml`, `pr-title.yml`, `dependabot-automerge.yml` | `npm ci` + `lint typecheck test build` (missing scripts skipped), `.env.example` as build env; PR title = Conventional Commit; Dependabot patch/minor PRs squash-merged once green (majors and Keimelion-Infra updates left for review) |
+| `ci.yml` (PR → dev/main, push dev) | `node-ci.yml`, `pr-title.yml`, `dependabot-automerge.yml` | `npm ci` + `format:check lint typecheck test build` (missing scripts skipped), `.env.example` as build env; PR title = Conventional Commit; Dependabot patch/minor PRs squash-merged once green (majors and Keimelion-Infra updates left for review) |
 | `release.yml` (push main) | `node-ci.yml` → `release.yml` (SDK: + `npm-publish.yml`) | semantic-release, fast-forward `dev` onto `main` (SDK: publish to npmjs if a tag was created) |
 | `deploy.yml` (`CI` green on a push to dev, `Release` green on main, or manual) | `deploy.yml` | deploy `dev` to the pre-prod, `main` to the production |
 | `codeql.yml` | `codeql.yml` | CodeQL `security-and-quality` |
 
 Also identical in each app repo: `.releaserc.json`, `.commitlintrc.json`,
 `.husky/commit-msg`, `.github/dependabot.yml`, `.nvmrc` (`24`).
+
+Formatting is enforced the same way in API, Back-office and Web: `format`
+(`prettier --write .`) and `format:check` (`prettier --check .`, run first by
+`node-ci.yml`), `lint-staged` running Prettier on the staged files from `.husky/pre-commit`,
+and a `.prettierignore` covering generated files (`CHANGELOG.md` and `package-lock.json`
+written by releases, build output). A repo without `format:check` (Landing, SDK) skips it.
 
 Repo-specific values (compose service, health URL) are resolved in `deploy.yml` from
 the repo name — they sit here next to `docker-compose.yml`. Callers pin an exact tag of

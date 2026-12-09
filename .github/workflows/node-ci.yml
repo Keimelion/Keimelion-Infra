@@ -1,7 +1,9 @@
 name: node-ci
 
 # Reusable quality gate, identical for every Keimelion app repo:
-# npm ci, then `lint typecheck test build` (a script the repo doesn't define is skipped).
+# npm ci, then `format:check lint typecheck test build` (a script the repo doesn't define is
+# skipped). `format:check` runs first so a formatting slip fails fast. The job name stays
+# `lint, typecheck, test, build`: it is the required status check of the app rulesets.
 # Build-time env comes from the repo's `.env.example`.
 
 on:
@@ -33,7 +35,7 @@ jobs:
 
       - name: Run scripts
         run: |
-          for script in lint typecheck test build; do
+          for script in format:check lint typecheck test build; do
             echo "::group::npm run $script"
             npm run "$script" --if-present
             echo "::endgroup::"
