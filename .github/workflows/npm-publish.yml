@@ -13,6 +13,10 @@ name: npm-publish
 # A job of the same run, not an `on: push: tags` workflow: the tag is pushed with the
 # release token, and a push made with GITHUB_TOKEN never triggers another workflow.
 #
+# The package is the repo root by default. In a monorepo, `package-dir` points to its folder:
+# the package then shares the version of the root package.json, set here before publishing (its
+# own package.json holds a placeholder).
+#
 # Publishes from the release tag (package.json carries the released version), with npm
 # provenance. Auth: npm Trusted Publishing (OIDC, no long-lived token) once configured on
 # npmjs; NPM_TOKEN (granular automation token, secret of the calling repo only) is a
@@ -27,6 +31,10 @@ on:
         description: Version tagged by release.yml (without the leading v)
         required: true
         type: string
+      package-dir:
+        description: Folder of the package to publish, relative to the repo root
+        type: string
+        default: .
     secrets:
       NPM_TOKEN:
         required: false
@@ -47,6 +55,7 @@ jobs:
       cancel-in-progress: false
     env:
       VERSION: ${{ inputs.version }}
+      PACKAGE_DIR: ${{ inputs.package-dir }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v7
@@ -72,7 +81,7 @@ jobs:
       - name: Skip if already published
         id: published
         run: |
-          NAME=$(node -p "require('./package.json').name")
+          NAME=$(node -p "require('./$PACKAGE_DIR/package.json').name")
           if npm view "$NAME@$VERSION" version > /dev/null 2>&1; then
             echo "already=true" >> "$GITHUB_OUTPUT"
             echo "::notice::$NAME@$VERSION is already on npmjs, nothing to publish"
@@ -84,14 +93,21 @@ jobs:
         if: steps.published.outputs.already == 'false'
         run: npm ci
 
+      - name: Set version
+        if: steps.published.outputs.already == 'false' && inputs.package-dir != '.'
+        working-directory: ${{ inputs.package-dir }}
+        run: npm version "$VERSION" --no-git-tag-version --no-workspaces-update
+
       # The package's own build owns its packaging checks (publint, attw with the profile
       # matching its module format): an ESM-only package fails attw's node16 CJS checks.
       - name: Build
         if: steps.published.outputs.already == 'false'
+        working-directory: ${{ inputs.package-dir }}
         run: npm run build
 
       - name: Publish
         if: steps.published.outputs.already == 'false'
+        working-directory: ${{ inputs.package-dir }}
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
