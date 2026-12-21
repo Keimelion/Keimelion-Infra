@@ -100,6 +100,7 @@ services:
         # Inlined into the browser bundle at build time: must be reachable from the browser
         NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
         NEXT_PUBLIC_WEB_APP_URL: ${WEB_APP_URL}
+        NEXT_PUBLIC_EXTENSION_ID: ${EXTENSION_ID:-}
         GIT_SHA: ${GIT_SHA:-}
     restart: unless-stopped
     logging: *logging
