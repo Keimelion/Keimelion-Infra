@@ -193,10 +193,11 @@ the production is skipped while `/home/zalbani/keimelion-prod/Keimelion-Infra/.e
 ## NEXT_PUBLIC_API_URL is baked in at build time
 
 `NEXT_PUBLIC_API_URL` (and the landing's `PUBLIC_API_BASE_URL`, the web app's
-`NEXT_PUBLIC_WEB_APP_URL`) is inlined
+`NEXT_PUBLIC_WEB_APP_URL` and `NEXT_PUBLIC_EXTENSION_ID`) is inlined
 into the browser bundle at build time. Changing `PUBLIC_API_URL` in `.env`
 requires `docker compose up -d --build back landing web` for the new value to
-reach the browser.
+reach the browser; changing `WEB_APP_URL` or `EXTENSION_ID` requires
+`docker compose up -d --build web`.
 
 ## Landing language redirect
 
