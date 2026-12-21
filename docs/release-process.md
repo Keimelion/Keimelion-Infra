@@ -1,18 +1,17 @@
 # CI, release & deploy
 
-One process, identical for the four app repos (API, Back-office, Landing, Web), the
-browser extension (Keimelion-Extension) and the npm package repo (Keimelion-SDK,
-`@keimelion/sdk`).
+One process, identical for the four app repos (API, Back-office, Landing, Web) and the
+browser extension (Keimelion-Extension).
 The logic lives in the **reusable workflows** of this repo; each app repo holds the
-same thin callers, **byte-for-byte identical** (no inputs). The SDK has no `deploy.yml`
-caller: its `release.yml` publishes to npmjs instead
-(see [npm package](#npm-package-keimelion-sdk)). The extension has no `deploy.yml` caller
-either: nothing is deployed, store publishing is not automated.
+same thin callers, **byte-for-byte identical** (no inputs), except the `release.yml` and
+`deploy.yml` of the API: its repo also holds the npm package `@keimelion/sdk`, published by
+`release.yml` (see [npm package](#npm-package-keimelionsdk)). The extension has no `deploy.yml`
+caller: nothing is deployed, store publishing is not automated.
 
 | In each app repo | Calls (here) | Role |
 |---|---|---|
 | `ci.yml` (PR → dev/main, push dev) | `node-ci.yml`, `pr-title.yml`, `dependabot-automerge.yml` | `npm ci` + `format:check lint typecheck test build` (missing scripts skipped), `.env.example` as build env; PR title = Conventional Commit; Dependabot patch/minor PRs squash-merged once green (majors and Keimelion-Infra updates left for review) |
-| `release.yml` (push main) | `node-ci.yml` → `release.yml` (SDK: + `npm-publish.yml`) | semantic-release, fast-forward `dev` onto `main` (SDK: publish to npmjs if a tag was created) |
+| `release.yml` (push main) | `node-ci.yml` → `release.yml` (API: + `npm-publish.yml`, and `npm-publish-dev.yml` on push dev) | semantic-release, fast-forward `dev` onto `main` (API: publish the SDK to npmjs if a tag was created) |
 | `deploy.yml` (`CI` green on a push to dev, `Release` green on main, or manual) | `deploy.yml` | deploy `dev` to the pre-prod, `main` to the production |
 | `codeql.yml` | `codeql.yml` | CodeQL `security-and-quality` |
 
@@ -23,7 +22,7 @@ Formatting is enforced the same way in API, Back-office and Web: `format`
 (`prettier --write .`) and `format:check` (`prettier --check .`, run first by
 `node-ci.yml`), `lint-staged` running Prettier on the staged files from `.husky/pre-commit`,
 and a `.prettierignore` covering generated files (`CHANGELOG.md` and `package-lock.json`
-written by releases, build output). A repo without `format:check` (Landing, SDK) skips it.
+written by releases, build output). A repo without `format:check` (Landing) skips it.
 
 Repo-specific values (compose service, health URL) are resolved in `deploy.yml` from
 the repo name — they sit here next to `docker-compose.yml`. Callers pin an exact tag of
@@ -98,18 +97,20 @@ GitHub Releases are created without commenting the released PRs/issues
 - To release a dependency bump or refactor anyway, title it `fix:` (or merge it with a
   `fix`/`feat` in the same release).
 
-## npm package (Keimelion-SDK)
+## npm package (`@keimelion/sdk`)
 
 `@keimelion/sdk` is the single source of truth of the API contract (schemas, enums,
-error codes, HTTP client), published **publicly** on npmjs. Same flow as the apps
-(`dev` → release PR → `main` → semantic-release, 0.x rules above), then:
+error codes, HTTP client), published **publicly** on npmjs. It lives in `packages/sdk` of Keimelion-API (npm
+workspace; the Keimelion-SDK repo is no longer used) and **shares the version of the API**: one
+tag, one CHANGELOG, and a release publishes the SDK even when only the API changed. Same flow as
+the apps (`dev` → release PR → `main` → semantic-release), then:
 
 ```
  main ─ push ─▶ release.yml:  ci ──▶ release ──▶ npm-publish (only if a tag was created)
                                                    checkout vX.Y.Z, npm ci, build,
                                                    publint + attw,
                                                    npm publish --provenance --access public
- dev ── push ─▶ release.yml:  ci ──▶ publish-dev
+ dev ── push ─▶ release.yml:  ci ──▶ publish-dev (only if packages/sdk changed)
                                        npm ci, version <next release>-dev.<N>, build,
                                        npm publish --provenance --access public --tag dev
 ```
@@ -117,30 +118,33 @@ error codes, HTTP client), published **publicly** on npmjs. Same flow as the app
 - `npm-publish.yml` is a **job of the same run** (`needs: release`,
   `if: needs.release.outputs.published == 'true'`, `with: version`), not a workflow on
   tag push: a tag pushed with `GITHUB_TOKEN` never triggers another workflow.
+- Both publish workflows take the folder of the package as `package-dir` (default: the repo
+  root). `version` in `packages/sdk/package.json` is a placeholder (`0.0.0`): the workflows set
+  the real one in the runner, so `.releaserc.json` stays identical in every repo.
+- The production deploy of the API waits for a green `Release`, npm publish included: if npm
+  refuses the package, fix it and re-run the failed job.
 - `@semantic-release/npm` keeps `npmPublish: false` (it only bumps `package.json`);
   publishing happens in `npm-publish.yml` and `npm-publish-dev.yml`, the **only** jobs with
   publish rights (`id-token: write`). They skip what is already on npmjs, so a re-run is
   harmless: `npm-publish-dev.yml` recognizes a commit already published through `gitHead`.
-- `npm-publish-dev.yml` publishes every push to `dev` on the `dev` dist-tag, so `latest` stays
+- `npm-publish-dev.yml` publishes the pushes to `dev` that change the package, compared with the
+  last published commit, on the `dev` dist-tag, so `latest` stays
   on the stable release. The base is the next release given the commits since the last stable
   tag (0.x table above, a `chore`/`ci`-only range counts as patch), and `N` restarts at 1 for
   each new base: `0.1.1-dev.1`, `0.1.1-dev.2`, then a `feat` gives `0.2.0-dev.1`. The version
   only exists in the runner (no commit, no tag). To test an
   unreleased contract: `npm install @keimelion/sdk@dev --save-exact`; a caret range never
   matches a prerelease. Go back to the stable version before releasing the consumer.
-- Its job lives in the SDK's `release.yml`, next to `npm-publish`: the trusted publisher is
+- Its job lives in the API's `release.yml`, next to `npm-publish`: the trusted publisher is
   bound to that filename, a separate caller workflow would be refused by npm.
 - Auth: **npm Trusted Publishing** (OIDC, no long-lived token). The very first version
   can be published before a trusted publisher is attached to the package only with a
-  token: a short-lived granular automation token as the `NPM_TOKEN` secret of the SDK
+  token: a short-lived granular automation token as the `NPM_TOKEN` secret of the publishing
   repo **only**, then switch to OIDC and revoke the token (see one-time setup).
-- The first release is `0.1.0`: the bootstrap commit of the SDK repo is tagged `v0.0.0`,
-  so the first `feat:` on `main` bumps to `0.1.0` (without a tag semantic-release starts
-  at `1.0.0`).
 - Consumers need **no registry auth** (no `.npmrc` token, no Docker build secret, no
   Dependabot registry, no `packages: read`).
-- **SDK first, then the API**: a change of an API request/response shape is released in
-  the SDK first; the API PR then bumps `@keimelion/sdk`.
+- **Contract and API in one PR**: a change of an API request/response shape updates
+  `packages/sdk` and the endpoint together. The other apps then bump `@keimelion/sdk`.
 
 ## Releasing
 
@@ -211,22 +215,19 @@ A tag is cut as soon as a PR is merged here, so test from the PR branch first:
   could otherwise add a job `runs-on: [self-hosted, keimelion]` and run code on
   milky-way. If the plan allows runner groups, restrict the `keimelion` runner to
   the `Keimelion-Infra/.github/workflows/deploy.yml` workflow.
-- **Branches & merge methods** (all four app repos, the extension and the SDK): default branch `dev`; allow
+- **Branches & merge methods** (all four app repos and the extension): default branch `dev`; allow
   *squash* (feature PRs) **and** *merge commits* (release PRs).
 - **Release GitHub App** `keimelion-release` (owned by the org, installed on the four
-  app repos, the extension and the SDK): *Contents*, *Issues*, *Pull requests* read & write. Its credentials are the
+  app repos and the extension): *Contents*, *Issues*, *Pull requests* read & write. Its credentials are the
   org secrets `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`; without them the release
   falls back to `GITHUB_TOKEN` (which cannot bypass rulesets).
-- **npm** (SDK): org `keimelion` on npmjs owning the `@keimelion` scope (2FA enforced).
-  First publish: either a trusted publisher can be added before the package exists, or
-  bootstrap `0.1.0` with a granular automation token (`@keimelion/sdk` read & write, short
-  expiry) as the `NPM_TOKEN` secret of Keimelion-SDK. Then on npmjs *@keimelion/sdk →
-  Settings → Trusted Publisher*: GitHub Actions, `Keimelion/Keimelion-SDK`, workflow
-  `release.yml`; set *Publishing access* to "Require two-factor authentication and
-  disallow tokens", delete the `NPM_TOKEN` secret and revoke the token.
+- **npm** (API repo, for `packages/sdk`): org `keimelion` on npmjs owning the `@keimelion` scope (2FA enforced).
+  On npmjs *@keimelion/sdk → Settings → Trusted Publisher*: GitHub Actions,
+  `Keimelion/Keimelion-API`, workflow `release.yml`; *Publishing access* set to "Require
+  two-factor authentication and disallow tokens".
 - **Rulesets** are versioned in `github/rulesets/<kind>/` and applied with
   `scripts/apply-rulesets.sh [repo...]` (create or update by name; needs repo admin):
-  - `apps/` (API, Back-office, Landing, Web, Extension, SDK) — `main`: PR required, **merge commit only**
+  - `apps/` (API, Back-office, Landing, Web, Extension) — `main`: PR required, **merge commit only**
     (release PRs); `dev`: **squash only** (feature PRs); both require
     the `ci` + `pr-title` checks; the release App is the only bypass actor (release commit
     + tag on `main`, fast-forward of `dev`, or merge of `main` into `dev` if it moved)
@@ -251,4 +252,4 @@ In this order (Keimelion-Extension is the last one set up this way):
    tag, semantic-release starts at `1.0.0`.
 5. Repos that deploy: compose service, Caddy routes and the repo → service mapping of
    `deploy.yml`, then clone the repo in both stacks (README "Initial setup"). Not for the
-   SDK or the extension.
+   extension.

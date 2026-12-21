@@ -16,9 +16,17 @@ name: npm-publish-dev
 # N restarts at 1 for each new base. It is set in the runner only, nothing is committed or
 # tagged. The `dev` dist-tag keeps `latest` on the stable release; consumers opt in with
 # `npm install <package>@dev --save-exact`.
+#
+# The package is the repo root by default. In a monorepo, `package-dir` points to its folder and
+# a push that leaves this folder as it was in the last published version publishes nothing.
 
 on:
   workflow_call:
+    inputs:
+      package-dir:
+        description: Folder of the package to publish, relative to the repo root
+        type: string
+        default: .
 
 permissions:
   contents: read
@@ -34,6 +42,8 @@ jobs:
     concurrency:
       group: npm-publish-${{ github.repository }}
       cancel-in-progress: false
+    env:
+      PACKAGE_DIR: ${{ inputs.package-dir }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -52,7 +62,7 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          NAME=$(node -p "require('./package.json').name")
+          NAME=$(node -p "require('./$PACKAGE_DIR/package.json').name")
           PACKUMENT="$RUNNER_TEMP/packument.json"
           curl -fsSL "https://registry.npmjs.org/${NAME/\//%2f}" -o "$PACKUMENT"
 
@@ -62,6 +72,18 @@ jobs:
             echo "already=true" >> "$GITHUB_OUTPUT"
             echo "::notice::$NAME@$PUBLISHED was already published from this commit, nothing to publish"
             exit 0
+          fi
+
+          # Compared with the last published commit, not with HEAD^: a failed publish is caught up by
+          # the next push. A commit unknown to this repo (published from another one) publishes.
+          if [ "$PACKAGE_DIR" != . ]; then
+            LAST_SHA=$(jq -r '.time as $time | .versions | to_entries | max_by($time[.key]) | .value.gitHead // ""' "$PACKUMENT")
+            if [ -n "$LAST_SHA" ] && git cat-file -e "$LAST_SHA^{commit}" 2>/dev/null \
+              && git diff --quiet "$LAST_SHA" HEAD -- "$PACKAGE_DIR"; then
+              echo "already=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::$PACKAGE_DIR is unchanged since the last published version, nothing to publish"
+              exit 0
+            fi
           fi
 
           LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*.*.*')
@@ -86,12 +108,15 @@ jobs:
         if: steps.version.outputs.already == 'false'
         env:
           VERSION: ${{ steps.version.outputs.value }}
-        run: npm version "$VERSION" --no-git-tag-version
+        working-directory: ${{ inputs.package-dir }}
+        run: npm version "$VERSION" --no-git-tag-version --no-workspaces-update
 
       - name: Build
         if: steps.version.outputs.already == 'false'
+        working-directory: ${{ inputs.package-dir }}
         run: npm run build
 
       - name: Publish
         if: steps.version.outputs.already == 'false'
+        working-directory: ${{ inputs.package-dir }}
         run: npm publish --provenance --access public --tag dev

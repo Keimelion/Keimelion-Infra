@@ -3,7 +3,7 @@
 # on the Keimelion repos. Needs a gh token with admin rights on the repos.
 #
 #   apps/         Keimelion-API, Keimelion-Backoffice, Keimelion-Landing, Keimelion-Web,
-#                 Keimelion-Extension, Keimelion-SDK
+#                 Keimelion-Extension
 #   infra/        Keimelion-Infra
 #   collections/  Keimelion-API-collections
 #
@@ -17,7 +17,7 @@ OWNER=Keimelion
 REPOS=("$@")
 if [ ${#REPOS[@]} -eq 0 ]; then
   REPOS=(Keimelion-API Keimelion-Backoffice Keimelion-Landing Keimelion-Web Keimelion-Extension
-    Keimelion-SDK Keimelion-Infra Keimelion-API-collections)
+    Keimelion-Infra Keimelion-API-collections)
 fi
 
 for repo in "${REPOS[@]}"; do
