@@ -1,0 +1,158 @@
+name: docker-publish
+
+# Reusable build of the calling repo's Docker image, pushed to ghcr.io/keimelion/<app>. The
+# servers only pull it (deploy.yml): nothing is compiled there. Two callers per app repo:
+#   ci.yml, push on dev (pre-prod image):
+#     image:
+#       needs: ci
+#       if: github.event_name == 'push'
+#       permissions: { contents: read, packages: write }
+#       uses: Keimelion/Keimelion-Infra/.github/workflows/docker-publish.yml@vX.Y.Z
+#   release.yml, push on main (production image):
+#     image:
+#       needs: release
+#       permissions: { contents: read, packages: write }
+#       uses: Keimelion/Keimelion-Infra/.github/workflows/docker-publish.yml@vX.Y.Z
+#       with: { version: "${{ needs.release.outputs.version }}" }
+#
+# One image per stack, not one promoted from the pre-prod to the production: the front-ends
+# inline their public URLs at build time. The repo → image and branch → URLs mappings live here.
+#
+# Tags:
+#   dev   dev-<sha>, and `dev` moved onto it
+#   main  <version> (when a release was tagged) and main-<sha>, and `latest` moved onto them
+# The commit tags carry the branch: dev is fast-forwarded onto main, so one commit can have both
+# images. The immutable tag is also the org.opencontainers.image.version label, which is what
+# the deploy reads behind `dev` / `latest`.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version tagged by release.yml (without the leading v), empty if none
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: docker publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: docker-publish-${{ github.repository }}-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      # On main, the release commit (tag, or tip of the branch for a re-run), not the commit
+      # that triggered the run: package.json carries the version shown by the apps.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version != '' && format('v{0}', inputs.version) || (github.ref_name == 'main' && 'main' || github.sha) }}
+          fetch-depth: 0
+
+      - name: Resolve image
+        id: image
+        env:
+          REPO: ${{ github.event.repository.name }}
+          BRANCH: ${{ github.ref_name }}
+          # Variable of the web app repo: Chrome Web Store id of the extension, not a secret
+          EXTENSION_ID: ${{ vars.EXTENSION_ID }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          TAGS=("$BRANCH-${SHA::7}")
+          case "$BRANCH" in
+            dev)
+              CHANNEL=dev
+              API=https://api.keimelion.zalbani.dev; WEB=https://app.keimelion.zalbani.dev
+              # Shown next to the version in the pre-prod footers; production shows the release only.
+              GIT_SHA=${SHA::7}
+              # The store build of the extension only accepts the production web app
+              EXTENSION_ID= ;;
+            main)
+              CHANNEL=latest
+              API=https://api.keimelion.app; WEB=https://app.keimelion.app
+              GIT_SHA=
+              RELEASE=$(git tag --points-at HEAD --list 'v*' | head -n 1)
+              if [ -n "$RELEASE" ]; then TAGS=("${RELEASE#v}" "${TAGS[@]}"); fi ;;
+            *) echo "::error::No image is published from $BRANCH"; exit 1 ;;
+          esac
+          case "$REPO" in
+            Keimelion-API)
+              APP=api; ARGS=() ;;
+            Keimelion-Backoffice)
+              APP=backoffice; ARGS=("NEXT_PUBLIC_API_URL=$API" "GIT_SHA=$GIT_SHA") ;;
+            Keimelion-Landing)
+              APP=landing; ARGS=("PUBLIC_API_BASE_URL=$API" "GIT_SHA=$GIT_SHA") ;;
+            Keimelion-Web)
+              APP=web
+              ARGS=("NEXT_PUBLIC_API_URL=$API" "NEXT_PUBLIC_WEB_APP_URL=$WEB" "NEXT_PUBLIC_EXTENSION_ID=$EXTENSION_ID" "GIT_SHA=$GIT_SHA")
+              if [ "$BRANCH" = main ] && [ -z "$EXTENSION_ID" ]; then
+                echo "::warning::EXTENSION_ID variable not set on $REPO: the web app will ignore the browser extension"
+              fi ;;
+            *) echo "::error::No image mapped for $REPO"; exit 1 ;;
+          esac
+          IMAGE=ghcr.io/keimelion/$APP
+          {
+            echo "ref=$IMAGE:${TAGS[0]}"
+            echo "version=${TAGS[0]}"
+            echo "revision=$SHA"
+            echo "tags<<EOT"
+            for TAG in "${TAGS[@]}" "$CHANNEL"; do echo "$IMAGE:$TAG"; done
+            echo "EOT"
+            echo "args<<EOT"
+            if [ "${#ARGS[@]}" -gt 0 ]; then printf '%s\n' "${ARGS[@]}"; fi
+            echo "EOT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # A version is built once: re-running a workflow must not replace an image already
+      # deployed, nor move `dev` / `latest` back to an older commit.
+      - name: Skip if already published
+        id: published
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: |
+          if docker buildx imagetools inspect "$REF" > /dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$REF is already published, nothing to build"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push
+        if: steps.published.outputs.already == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          build-args: ${{ steps.image.outputs.args }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
+            org.opencontainers.image.version=${{ steps.image.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: echo "::notice::$REF"
