@@ -66,7 +66,7 @@ manifest() { sed -n "s/^$1=//p" "$staging/manifest.env"; }
 
 # --- 3. Freshness + checksum --------------------------------------------------------------
 age_hours=$((($(date +%s) - $(manifest created_epoch)) / 3600))
-log "snapshot: $(manifest created_at) (tag $(manifest tag), ${age_hours}h old), api $(manifest api_commit | cut -c1-7)"
+log "snapshot: $(manifest created_at) (tag $(manifest tag), ${age_hours}h old), api $(manifest api_image)"
 [ "$age_hours" -le "$MAX_AGE_HOURS" ] || die "latest $FROM snapshot is ${age_hours}h old (max ${MAX_AGE_HOURS}h)"
 [ "$(sha256sum "$dump" | cut -d' ' -f1)" = "$(manifest dump_sha256)" ] || die "dump checksum mismatch"
 

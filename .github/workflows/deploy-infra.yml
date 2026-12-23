@@ -2,8 +2,9 @@ name: deploy-infra
 
 # Applies this repo on milky-way after a merge on main, to the pre-prod then to the production
 # (a pre-prod failure stops there): pull the stack's Keimelion-Infra checkout,
-# `docker compose up -d` (recreates only the services whose config changed, never rebuilds
-# the app images — their own deploy does), reload Caddy if its config changed, then health
+# `docker compose up -d` (recreates only the services whose config changed, in the versions
+# .env names: the apps have their own deploy; the API also restarts when .env changed since it
+# started, a deploy of another app included), reload Caddy if its config changed, then health
 # check every public URL; rollback to the previous commit on failure.
 # .env and data/ are untracked: never touched. A restic snapshot is taken before applying.
 
@@ -101,7 +102,7 @@ jobs:
         run: |
           cd "$INFRA_DIR"
           git reset -q --hard "${{ steps.version.outputs.next }}"
-          docker compose up -d --no-build
+          docker compose up -d
           if [ "${{ steps.version.outputs.caddy }}" = "true" ]; then
             docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
           fi
@@ -129,5 +130,5 @@ jobs:
           echo "::warning::Rolling Keimelion-Infra back to ${{ steps.version.outputs.prev }} ($DEPLOY_ENV)"
           cd "$INFRA_DIR"
           git reset -q --hard "${{ steps.version.outputs.prev }}"
-          docker compose up -d --no-build
+          docker compose up -d
           docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
