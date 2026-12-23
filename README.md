@@ -4,8 +4,9 @@ Versioned, reproducible configuration of the Keimelion home server (`milky-way`)
 Postgres + API + Back-office + Landing + Web app orchestrated by Docker Compose, restarted
 automatically on boot.
 
-This repo contains **no application code** and **no secrets**: it references the
-sibling repos cloned next to it and reads its secrets from a local, unversioned `.env`.
+This repo contains **no application code** and **no secrets**: it runs the images each app
+repo publishes on GHCR and reads its secrets from a local, unversioned `.env`. The server
+needs neither the app repos nor a build.
 
 ## Prerequisites
 
@@ -14,52 +15,41 @@ sibling repos cloned next to it and reads its secrets from a local, unversioned 
   (https://docs.docker.com/engine/install/debian/) — not Debian's `docker.io` package
 - User in the `docker` group
 - SSH key authorized on the `Keimelion` GitHub organization
-- Sibling repos cloned in `~/keimelion-integration/` (see layout below)
 
 ## Expected layout on disk
 
 ```
 ~/keimelion-integration/
-├── Keimelion-Infra/          ← this repo
-│   ├── docker-compose.yml
-│   ├── .env                  ← local secrets (gitignored)
-│   ├── .env.example
-│   ├── data/                 ← persistent volumes (gitignored)
-│   │   ├── postgresql/       ← Postgres 18+ (18/docker/ = PGDATA)
-│   │   └── uploads/
-│   ├── secrets/              ← restic password (gitignored, copy in the password manager)
-│   ├── caddy/
-│   ├── scripts/              ← scripts/backup/: backup, restore, restore test
-│   ├── systemd/              ← backup units + timers (installed by scripts/backup/install.sh)
-│   └── docs/
-├── Keimelion-API/            ← git@github.com:Keimelion/Keimelion-API.git        (dev)
-├── Keimelion-Backoffice/     ← git@github.com:Keimelion/Keimelion-Backoffice.git (dev)
-├── Keimelion-Landing/        ← git@github.com:Keimelion/Keimelion-Landing.git    (dev)
-└── Keimelion-Web/            ← git@github.com:Keimelion/Keimelion-Web.git        (dev)
+└── Keimelion-Infra/          ← this repo
+    ├── docker-compose.yml
+    ├── .env                  ← local secrets (gitignored)
+    ├── .env.example
+    ├── data/                 ← persistent volumes (gitignored)
+    │   ├── postgresql/       ← Postgres 18+ (18/docker/ = PGDATA)
+    │   └── uploads/
+    ├── secrets/              ← restic password (gitignored, copy in the password manager)
+    ├── caddy/
+    ├── scripts/              ← scripts/backup/: backup, restore, restore test
+    ├── systemd/              ← backup units + timers (installed by scripts/backup/install.sh)
+    └── docs/
 ```
-
-Build paths in `docker-compose.yml` are relative (`../Keimelion-API`, …):
-the folder names above must be kept as is.
 
 ## Initial setup
 
 ```bash
 cd ~/keimelion-integration
 git clone git@github.com:Keimelion/Keimelion-Infra.git
-git clone -b dev git@github.com:Keimelion/Keimelion-API.git
-git clone -b dev git@github.com:Keimelion/Keimelion-Backoffice.git
-git clone -b dev git@github.com:Keimelion/Keimelion-Landing.git
-git clone -b dev git@github.com:Keimelion/Keimelion-Web.git
 
 cd Keimelion-Infra
 cp .env.example .env
-chmod 600 .env
+# The deploys, run by the runner user, write the app versions in it
+sudo chgrp keimelion-stack .env && chmod 660 .env
 # Edit .env: generate POSTGRES_PASSWORD (openssl rand -hex 32),
-# JWT_SECRET (openssl rand -base64 48), set PUBLIC_API_URL / CORS_ORIGINS to the server IP
+# JWT_SECRET (openssl rand -base64 48), CORS_ORIGINS and the *_VERSION
 # Create data/ dirs with the right ownership BEFORE the first `up` (otherwise Docker
 # creates them as root and the API, running as uid 1000, cannot write uploads)
 scripts/setup-data-dirs.sh
-docker compose up -d --build
+docker compose up -d
 docker compose ps
 # Backups: see docs/backup.md "One-time setup"
 sudo scripts/backup/install.sh && scripts/backup/init-repos.sh
@@ -92,19 +82,13 @@ Automatic, through GitHub Actions on the self-hosted runner (health check + roll
   push to `main` with a green Release run deploys it to the production (reusable workflows of
   this repo, see [docs/release-process.md](docs/release-process.md)).
 - **This repo**: every merge on `main` runs `deploy-infra.yml`, which for the pre-prod and
-  then the production pulls the stack's checkout, runs `docker compose up -d --no-build` (recreates only
+  then the production pulls the stack's checkout, runs `docker compose up -d` (recreates only
   the services whose config changed) and reloads Caddy when its config changed. It refuses
   to run if tracked files were edited by hand on the server. `.env` changes are not in
   git: apply them by hand (`docker compose up -d`).
 
-Manual fallback (runner down), pulling every repo and rebuilding what changed:
-
-```bash
-cd ~/keimelion-integration
-for r in Keimelion-API Keimelion-Backoffice Keimelion-Landing Keimelion-Web Keimelion-Infra; do git -C "$r" pull --ff-only; done
-cd Keimelion-Infra
-docker compose up -d --build
-```
+Manual fallback (runner down): `git pull --ff-only` and `docker compose up -d` for this repo,
+and the runbook, "App versions", for an app.
 
 ## Public exposure
 
@@ -126,13 +110,13 @@ This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:
 
 ## Services
 
-| Service   | Host port              | Image / build             |
+| Service   | Host port              | Image                     |
 |-----------|------------------------|---------------------------|
 | postgres  | 127.0.0.1:5432         | postgres:18.6-alpine      |
-| api       | 127.0.0.1:${API_PORT}  | ../Keimelion-API          |
-| back      | 127.0.0.1:${BACK_PORT} | ../Keimelion-Backoffice   |
-| landing   | 127.0.0.1:${LANDING_PORT}| ../Keimelion-Landing      |
-| web       | 127.0.0.1:${WEB_PORT}  | ../Keimelion-Web (profile `web`, see `.env.example`) |
+| api       | 127.0.0.1:${API_PORT}  | ghcr.io/keimelion/api     |
+| back      | 127.0.0.1:${BACK_PORT} | ghcr.io/keimelion/backoffice |
+| landing   | 127.0.0.1:${LANDING_PORT}| ghcr.io/keimelion/landing |
+| web       | 127.0.0.1:${WEB_PORT}  | ghcr.io/keimelion/web (profile `web`, see `.env.example`) |
 | caddy     | 0.0.0.0:8080           | caddy:2-alpine            |
 
 Caddy routes by hostname and stays in plain HTTP. TLS for `*.keimelion.zalbani.dev`

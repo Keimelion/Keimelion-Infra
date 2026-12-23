@@ -42,14 +42,16 @@ Manual redeploy: run the repo's `Deploy` workflow from GitHub, choosing the stac
 Fallback without CI (runner down):
 
 ```bash
-cd ~/keimelion-integration
-git -C Keimelion-API checkout dev && git -C Keimelion-API pull --ff-only   # every app repo tracks dev on the server
-cd Keimelion-Infra
-docker compose up -d --build api  # or back / landing / web / caddy
+cd ~/keimelion-integration/Keimelion-Infra
+scripts/deploy/app-deploy.sh resolve api dev      # production: latest. Prints next=<version>
+scripts/deploy/app-deploy.sh up api <version>     # or back / landing / web
 ```
 
+For the API, take a backup first (`sudo systemctl start --wait keimelion-db-backup@manual`):
+its container applies the pending migrations when it starts.
+
 Infra changes (compose, Caddyfile) are applied automatically after a merge on `main`
-by `deploy-infra.yml` (pull, `docker compose up -d --no-build`, Caddy reload, health
+by `deploy-infra.yml` (pull, `docker compose up -d`, Caddy reload, health
 check, rollback). Never edit tracked files directly on the server: the workflow refuses
 to run until they are committed or discarded.
 
@@ -63,21 +65,48 @@ docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
 The whole `caddy/` folder is bind-mounted (not just the file), so edits land
 in the container through the host, and `caddy reload` picks them up.
 
+## App versions
+
+The app images are built by the CI of each app repo and pulled from GHCR
+(`ghcr.io/keimelion/{api,backoffice,landing,web}`, public: no login on the server). Tags, see
+[release-process.md](release-process.md#docker-images): `dev-<sha>` for the pre-prod,
+`X.Y.Z` or `main-<sha>` for the production.
+
+`.env` names the version of each app (`API_VERSION`, `BACKOFFICE_VERSION`, `LANDING_VERSION`,
+`WEB_VERSION`) and the deploys update it. The runner user must be able to write it:
+
+```bash
+sudo chgrp keimelion-stack .env && chmod 660 .env
+```
+
+To run a given version, for example to go back to an older release:
+
+```bash
+scripts/deploy/app-deploy.sh up landing 1.2.0
+```
+
+The next deploy of the app moves it forward again. For the API, an older version only works if
+it supports the current schema (see the migration rule below).
+
+Always start a single app with `--no-deps`, as the script does: `.env` is also the environment of
+the API, which Compose would restart after any version change.
+
 ## Deploy, migrations & rollback
 
 `deploy.yml` (steps in `scripts/deploy/app-deploy.sh`). For the API:
 
-1. **Pull & build** — the running image is tagged `keimelion-api:previous` first (instant
-   rollback, no rebuild), then the new one is built. The old container keeps serving.
+1. **Pull** — the image behind `dev` (production: `latest`) is pulled and its exact version
+   read from its label. Same version as the running one: nothing else runs. The old container
+   keeps serving.
 2. **Pre-deploy backup** — `keimelion-db-backup@pre-deploy-api`: restic snapshot, its ID
    recorded in `/var/backups/keimelion/last-pre-deploy-api`. No snapshot, no deploy.
 3. **Migrate** — `docker compose run --rm api npm run db:migrate` with the **new** image,
    **while the old API still serves**. Drizzle applies all pending migrations in one
    transaction: a failing migration leaves the schema untouched.
-4. **Deploy** — `up -d api` (its own `db:migrate` on start is a no-op).
+4. **Deploy** — the version is written to `.env`, then `up -d --no-deps api` (its own `db:migrate` on start is a no-op).
 5. **Health check** — `/health` (waited for, ~90 s), then smoke tests reading real tables
    (`/v1/categories`, `/v1/occasion-types`): `/health` alone only runs `SELECT 1`.
-6. **Rollback on failure** — previous commit + `:previous` image, health + smoke tests
+6. **Rollback on failure** — previous version back in `.env` and started (no rebuild), health + smoke tests
    again. If the previous release is unhealthy **and** this deploy migrated the schema:
    `keimelion-db-restore@pre-deploy-api` restores the step-2 snapshot (after a
    `pre-restore` snapshot of the broken state), then checks again.
@@ -85,7 +114,7 @@ in the container through the host, and `caddy reload` picks them up.
 | What goes wrong | Outcome | Downtime |
 |---|---|---|
 | A migration fails | job red with the SQL error, schema unchanged, old API never stopped | none |
-| Migrations OK, new release fails health/smoke | previous image back, schema kept (backward compatible) | until the health check gives up (~90 s) + a few s |
+| Migrations OK, new release fails health/smoke | previous version back, schema kept (backward compatible) | until the health check gives up (~90 s) + a few s |
 | …and the previous release fails on the new schema | + restore of the pre-deploy snapshot | + ~10 s; **writes since the snapshot are lost** (the API was broken meanwhile) |
 | Still unhealthy after all that | job red "manual intervention needed" | until fixed |
 
@@ -104,11 +133,12 @@ caught by the next layers only (Kuma, users).
 
 ## Seeding the database
 
-Dev/test data only, never in production. The API image does not ship `src/db/seed`, so run the compiled seed in a one-off container with the fixtures mounted read-only (seeders are idempotent):
+Dev/test data only, never in production. The API image does not ship `src/db/seed`, so run the compiled seed in a one-off container with the fixtures mounted read-only from a temporary clone of Keimelion-API (seeders are idempotent):
 
 ```bash
+git clone --depth 1 -b dev https://github.com/Keimelion/Keimelion-API.git /tmp/keimelion-api
 docker compose run --rm --no-deps \
-  -v ../Keimelion-API/src/db/seed/fixtures:/app/src/db/seed/fixtures:ro \
+  -v /tmp/keimelion-api/src/db/seed/fixtures:/app/src/db/seed/fixtures:ro \
   api node dist/db/seed/index.js
 ```
 
@@ -160,7 +190,7 @@ change it. To change a value, for example `EMAIL_API_KEY`:
 ssh milky-way
 cd ~/keimelion-integration/Keimelion-Infra
 nano .env
-docker compose up -d api   # recreates the service with the new value
+docker compose up -d --no-deps api   # recreates the service with the new value
 ```
 
 Replace `api` with every service that reads the changed value. Never paste a secret into
@@ -173,16 +203,17 @@ a ticket, a commit or a log.
 | | Pre-prod | Production |
 |---|---|---|
 | Branch | `dev` | `main` |
-| Checkouts | `/home/zalbani/keimelion-integration` | `/home/zalbani/keimelion-prod` |
+| Image tag followed | `dev` | `latest` |
+| Checkout (`Keimelion-Infra`) in | `/home/zalbani/keimelion-integration` | `/home/zalbani/keimelion-prod` |
 | Compose project | `keimelion` | `keimelion-prod` (`COMPOSE_PROJECT_NAME` in `.env`) |
 | Caddy | `:8080`, `caddy/` | `:80`, `caddy-prod/` |
 | Debug ports (API, back, landing, web, Postgres) | 3000, 3001, 3002, 3003, 5432 | 3100, 3101, 3102, 3103, 5433 |
 | Units | `keimelion-*` | `keimelion-prod-*` |
 | Backups | `/var/backups/keimelion`, `restic` on the NAS | `/var/backups/keimelion-prod`, `restic-prod` on the NAS |
 
-Setup: the README "Initial setup" in `/home/zalbani/keimelion-prod`, cloning `main` for every
-repo (mode 2775, group `keimelion-stack`), with the variables of the "Production stack only"
-block of `.env.example` and new secrets. Then `docs/backup.md` "One-time setup", from that
+Setup: the README "Initial setup" in `/home/zalbani/keimelion-prod` (mode 2775, group
+`keimelion-stack`), with the variables of the "Production stack only" block of `.env.example`,
+`latest` as app versions and new secrets. Then `docs/backup.md` "One-time setup", from that
 checkout. An Infra merge on `main` is applied to the pre-prod, then to the production;
 the production is skipped while `/home/zalbani/keimelion-prod/Keimelion-Infra/.env` is missing.
 
@@ -190,14 +221,14 @@ the production is skipped while `/home/zalbani/keimelion-prod/Keimelion-Infra/.e
 
 ## Known incidents
 
-## NEXT_PUBLIC_API_URL is baked in at build time
+## Public URLs are baked in at build time
 
 `NEXT_PUBLIC_API_URL` (and the landing's `PUBLIC_API_BASE_URL`, the web app's
 `NEXT_PUBLIC_WEB_APP_URL` and `NEXT_PUBLIC_EXTENSION_ID`) is inlined
-into the browser bundle at build time. Changing `PUBLIC_API_URL` in `.env`
-requires `docker compose up -d --build back landing web` for the new value to
-reach the browser; changing `WEB_APP_URL` or `EXTENSION_ID` requires
-`docker compose up -d --build web`.
+into the browser bundle when the CI builds the image: nothing in `.env` changes it. The URLs of
+each stack are set in `docker-publish.yml`, the extension id in the `EXTENSION_ID` Actions
+variable of Keimelion-Web (production only). A new value reaches the browser with the next
+image, so with a new commit: a version already published is never rebuilt.
 
 ## Landing language redirect
 
