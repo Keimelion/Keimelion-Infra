@@ -3,11 +3,14 @@ name: deploy
 # Reusable deploy of the calling repo's compose service on milky-way (self-hosted
 # runner). The repo → service mapping lives here, next to docker-compose.yml; the steps
 # are scripts/deploy/app-deploy.sh (rehearsable outside CI). For the API:
-#   snapshot → migrations with the new image while the current API serves (a failure
+#   pull → snapshot → migrations with the new image while the current API serves (a failure
 #   changes nothing, the schema is transactional) → swap → health + smoke tests →
-#   on failure: previous image back instantly, checked; if it is unhealthy on a schema
+#   on failure: previous version back instantly, checked; if it is unhealthy on a schema
 #   this deploy migrated, the pre-deploy snapshot is restored. docs/runbook.md
 #   "Deploy, migrations & rollback".
+#
+# The images come from GHCR, pushed by docker-publish.yml before the workflow that triggers the
+# deploy turns green: nothing is built here, and the app repos are not cloned on the server.
 #
 # Two stacks: preprod (`dev`, *.keimelion.zalbani.dev) and production (`main`, keimelion.app).
 
@@ -36,13 +39,14 @@ jobs:
     steps:
       - name: Resolve service
         run: |
+          # CHANNEL: moving image tag of the stack, the deploy pins the version behind it.
           # Absolute: CI, systemd and manual commands must share one path, Compose hashes it.
           case "$DEPLOY_ENV" in
             preprod)
-              BRANCH=dev;  STACK_DIR=/home/zalbani/keimelion-integration; BACKUP_UNIT_PREFIX=keimelion
+              CHANNEL=dev;    STACK_DIR=/home/zalbani/keimelion-integration; BACKUP_UNIT_PREFIX=keimelion
               API=https://api.keimelion.zalbani.dev; ADMIN=https://admin.keimelion.zalbani.dev; LANDING=https://keimelion.zalbani.dev; WEB=https://app.keimelion.zalbani.dev ;;
             production)
-              BRANCH=main; STACK_DIR=/home/zalbani/keimelion-prod; BACKUP_UNIT_PREFIX=keimelion-prod
+              CHANNEL=latest; STACK_DIR=/home/zalbani/keimelion-prod; BACKUP_UNIT_PREFIX=keimelion-prod
               API=https://api.keimelion.app; ADMIN=https://admin.keimelion.app; LANDING=https://keimelion.app; WEB=https://app.keimelion.app ;;
             *) echo "::error::Unknown environment $DEPLOY_ENV"; exit 1 ;;
           esac
@@ -57,51 +61,22 @@ jobs:
             *) echo "::error::No compose service mapped for $REPO_DIR"; exit 1 ;;
           esac
           {
-            echo "BRANCH=$BRANCH"
-            echo "STACK_DIR=$STACK_DIR"
+            echo "CHANNEL=$CHANNEL"
             echo "BACKUP_UNIT_PREFIX=$BACKUP_UNIT_PREFIX"
             echo "DEPLOY=$STACK_DIR/Keimelion-Infra/scripts/deploy/app-deploy.sh"
             echo "SERVICE=$SERVICE"
             echo "HEALTH_URLS=$URLS"
           } >> "$GITHUB_ENV"
 
-      - name: Detect new version
+      - name: Pull
         id: version
-        run: |
-          cd "$STACK_DIR/$REPO_DIR"
-          # HEAD is what was last deployed, whichever branch it is on. Switching to the deploy
-          # branch first would compare it with itself and skip a deploy after a branch change.
-          PREV=$(git rev-parse HEAD)
-          git fetch --prune origin "$BRANCH"
-          NEXT=$(git rev-parse "origin/$BRANCH")
-          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
-          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "::notice::$REPO_DIR @ $BRANCH ($DEPLOY_ENV)"
-          echo "  from: $PREV"
-          echo "  to:   $NEXT"
-          if [ "$PREV" = "$NEXT" ]; then
-            echo "::notice::Already at $NEXT, downstream steps will skip"
-          fi
-
-      - name: Pull & build
-        if: steps.version.outputs.prev != steps.version.outputs.next
-        run: |
-          "$DEPLOY" save-image "$SERVICE"
-          cd "$STACK_DIR/$REPO_DIR"
-          git checkout -f -B "$BRANCH" "${{ steps.version.outputs.next }}"
-          # Shown next to the version in the pre-prod footers; production shows the release only.
-          if [ "$DEPLOY_ENV" != production ]; then
-            GIT_SHA=$(git rev-parse --short HEAD)
-            export GIT_SHA
-          fi
-          cd "$STACK_DIR/Keimelion-Infra"
-          docker compose build "$SERVICE"
+        run: '"$DEPLOY" resolve "$SERVICE" "$CHANNEL"'
 
       # Never migrate without a fresh snapshot to come back to. Runs as the backup user via
       # systemd, allowed by /etc/sudoers.d/<prefix>-backup (scripts/backup/install.sh); the
       # snapshot ID is recorded for the rollback (<prefix>-db-restore@pre-deploy-api).
       - name: Pre-deploy backup
-        if: steps.version.outputs.prev != steps.version.outputs.next && env.SERVICE == 'api'
+        if: steps.version.outputs.changed == 'true' && env.SERVICE == 'api'
         run: |
           if ! sudo -n systemctl start --wait "$BACKUP_UNIT_PREFIX-db-backup@pre-deploy-api.service"; then
             journalctl -u "$BACKUP_UNIT_PREFIX-db-backup@pre-deploy-api.service" -n 40 --no-pager || true
@@ -111,27 +86,39 @@ jobs:
 
       - name: Migrate
         id: migrate
-        if: steps.version.outputs.prev != steps.version.outputs.next && env.SERVICE == 'api'
-        run: '"$DEPLOY" migrate'
+        if: steps.version.outputs.changed == 'true' && env.SERVICE == 'api'
+        env:
+          VERSION: ${{ steps.version.outputs.next }}
+        run: '"$DEPLOY" migrate "$VERSION"'
 
       - name: Deploy
-        if: steps.version.outputs.prev != steps.version.outputs.next
-        run: |
-          cd "$STACK_DIR/Keimelion-Infra"
-          docker compose up -d "$SERVICE"
+        id: deploy
+        if: steps.version.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.next }}
+        run: '"$DEPLOY" up "$SERVICE" "$VERSION"'
 
       - name: Health check
-        if: steps.version.outputs.prev != steps.version.outputs.next
+        if: steps.version.outputs.changed == 'true'
         run: |
           # shellcheck disable=SC2086 # HEALTH_URLS is a space-separated list
           "$DEPLOY" check $HEALTH_URLS
 
+      # Only once the container was swapped: before that (backup, migration), the previous version
+      # never stopped serving.
       - name: Rollback on failure
-        if: failure() && steps.version.outputs.prev != '' && steps.version.outputs.prev != steps.version.outputs.next
+        if: failure() && steps.version.outputs.prev != '' && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure')
         env:
+          PREVIOUS: ${{ steps.version.outputs.prev }}
           SCHEMA_CHANGED: ${{ steps.migrate.outputs.schema_changed }}
         run: |
-          echo "::warning::Rolling $REPO_DIR back to ${{ steps.version.outputs.prev }}"
-          git -C "$STACK_DIR/$REPO_DIR" reset --hard "${{ steps.version.outputs.prev }}"
+          echo "::warning::Rolling $SERVICE back to $PREVIOUS"
           # shellcheck disable=SC2086
-          "$DEPLOY" rollback "$SERVICE" $HEALTH_URLS
+          "$DEPLOY" rollback "$SERVICE" "$PREVIOUS" $HEALTH_URLS
+
+      # Unused images of this app only, both stacks included: the server hosts other projects.
+      # A version pruned here is pulled again if .env names it.
+      - name: Prune old images
+        if: steps.version.outputs.changed == 'true'
+        continue-on-error: true
+        run: docker image prune -af --filter "until=168h" --filter "label=org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"

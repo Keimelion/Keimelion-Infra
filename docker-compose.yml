@@ -7,6 +7,8 @@ x-logging: &logging
     max-size: 10m
     max-file: "3"
 
+# The app images are built by the CI of each app repo (docker-publish.yml) and only pulled here.
+# Their versions live in .env, where the deploys write them (scripts/deploy/app-deploy.sh).
 services:
   postgres:
     # Exact minor pinned (Dependabot bumps it): a rebuild of the server gets the same
@@ -39,7 +41,7 @@ services:
       start_period: 30s
 
   api:
-    build: ../Keimelion-API
+    image: ghcr.io/keimelion/api:${API_VERSION:?set it in .env, see .env.example}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -56,12 +58,7 @@ services:
       - "127.0.0.1:${API_PORT:-3000}:3000"
 
   back:
-    build:
-      context: ../Keimelion-Backoffice
-      args:
-        # Inlined into the browser bundle at build time: must be reachable from the browser
-        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
-        GIT_SHA: ${GIT_SHA:-}
+    image: ghcr.io/keimelion/backoffice:${BACKOFFICE_VERSION:?set it in .env, see .env.example}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -73,11 +70,7 @@ services:
       - "127.0.0.1:${BACK_PORT:-3001}:3001"
 
   landing:
-    build:
-      context: ../Keimelion-Landing
-      args:
-        PUBLIC_API_BASE_URL: ${PUBLIC_API_URL}
-        GIT_SHA: ${GIT_SHA:-}
+    image: ghcr.io/keimelion/landing:${LANDING_VERSION:?set it in .env, see .env.example}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -89,19 +82,11 @@ services:
     ports:
       - "127.0.0.1:${LANDING_PORT:-3002}:3002"
 
-  # Opt-in per stack (COMPOSE_PROFILES=web in .env) once Keimelion-Web is cloned and built:
-  # without it, `up -d --no-build` (deploy-infra.yml) would fail on a stack with no web image.
-  # Its own deploy targets it by name, which starts it whatever the active profiles.
+  # Opt-in per stack (COMPOSE_PROFILES=web in .env). Its own deploy targets it by name, which
+  # starts it whatever the active profiles.
   web:
     profiles: [web]
-    build:
-      context: ../Keimelion-Web
-      args:
-        # Inlined into the browser bundle at build time: must be reachable from the browser
-        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
-        NEXT_PUBLIC_WEB_APP_URL: ${WEB_APP_URL}
-        NEXT_PUBLIC_EXTENSION_ID: ${EXTENSION_ID:-}
-        GIT_SHA: ${GIT_SHA:-}
+    image: ghcr.io/keimelion/web:${WEB_VERSION:?set it in .env, see .env.example}
     restart: unless-stopped
     logging: *logging
     depends_on:

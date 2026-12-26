@@ -3,12 +3,16 @@
 # on a throwaway compose project (KEIMELION_INFRA_DIR=<dir>). Policy: docs/runbook.md
 # "Deploy, migrations & rollback".
 #
-#   app-deploy.sh save-image <service>          tag the running image <image>:previous
-#   app-deploy.sh migrate                       apply the new API image's migrations while
+#   app-deploy.sh resolve <service> <channel>   pull <image>:<channel> (dev or latest) and output
+#                                               the running version (prev), the version behind
+#                                               the channel (next) and changed=true|false
+#   app-deploy.sh migrate <version>             apply the migrations of that API image while
 #                                               the current API keeps serving
+#   app-deploy.sh up <service> <version>        write the version to .env, swap the container
 #   app-deploy.sh check <url> [<url>...]        first URL: wait for it (~90 s); the others
 #                                               (smoke tests) must answer 2xx right after
-#   app-deploy.sh rollback <service> <url>...   previous image back (instant), checked; for
+#   app-deploy.sh rollback <service> <version> <url>...
+#                                               previous version back (no rebuild), checked; for
 #                                               the API, if this deploy migrated the schema
 #                                               (SCHEMA_CHANGED=true) and the previous release
 #                                               is unhealthy on it: restore the pre-deploy
@@ -19,29 +23,99 @@
 set -euo pipefail
 
 INFRA_DIR=${KEIMELION_INFRA_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}
+ENV_FILE=$INFRA_DIR/.env
+VERSION_LABEL='{{index .Config.Labels "org.opencontainers.image.version"}}'
 compose() { docker compose --project-directory "$INFRA_DIR" "$@"; }
 notice() { echo "::notice::$*"; }
 warning() { echo "::warning::$*"; }
 error() { echo "::error::$*"; }
 
-# Image built for a service without `image:` in the compose file: <project>-<service>.
-image_of() { echo "$(compose config | sed -n 's/^name: //p')-$1"; }
+# <service> -> image and version variable of docker-compose.yml
+image_of() {
+  case "$1" in
+    api) echo ghcr.io/keimelion/api ;;
+    back) echo ghcr.io/keimelion/backoffice ;;
+    landing) echo ghcr.io/keimelion/landing ;;
+    web) echo ghcr.io/keimelion/web ;;
+    *) error "no image for service $1" >&2; return 1 ;;
+  esac
+}
+variable_of() {
+  case "$1" in
+    api) echo API_VERSION ;;
+    back) echo BACKOFFICE_VERSION ;;
+    landing) echo LANDING_VERSION ;;
+    web) echo WEB_VERSION ;;
+    *) error "no version variable for service $1" >&2; return 1 ;;
+  esac
+}
+
+env_version() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
+
+# Written in place, never replaced: .env keeps its owner and mode. Locked: each app repo has its
+# own deploy queue, two services can be deployed at the same time.
+set_version() {
+  local variable=$1 version=$2 content
+  exec 9>>"$ENV_FILE"
+  flock 9
+  if grep -q "^$variable=" "$ENV_FILE"; then
+    content=$(sed "s|^$variable=.*|$variable=$version|" "$ENV_FILE")
+  else
+    content=$(cat "$ENV_FILE")$'\n'"$variable=$version"
+  fi
+  printf '%s\n' "$content" >"$ENV_FILE"
+  exec 9>&-
+}
+
+# --no-deps: .env is also the env_file of the API, which would be recreated along with every
+# other service, its configuration having changed.
+start_version() {
+  local service=$1 version=$2 variable
+  variable=$(variable_of "$service")
+  # Nothing but an image tag may reach .env
+  if [[ ! $version =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+    error "invalid version '$version' for $service"
+    return 1
+  fi
+  set_version "$variable" "$version"
+  compose up -d --no-deps "$service"
+}
 
 output() {
   echo "$1"
   if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1" >>"$GITHUB_OUTPUT"; fi
 }
 
-save_image() {
-  local service=$1 image cid
+# prev comes from the running container rather than .env, which may hold a moving tag on a new
+# stack (API_VERSION=dev): rolling back to it would start the new image again.
+resolve() {
+  local service=$1 channel=$2 image variable cid prev="" next
   image=$(image_of "$service")
+  variable=$(variable_of "$service")
+  if [ ! -w "$ENV_FILE" ]; then
+    error "$ENV_FILE is not writable by $(id -un) (docs/runbook.md \"App versions\")"
+    return 1
+  fi
+  docker pull --quiet "$image:$channel"
+  next=$(docker image inspect --format "$VERSION_LABEL" "$image:$channel")
+  if [ -z "$next" ]; then
+    error "$image:$channel has no version label"
+    return 1
+  fi
+  # The tag itself is what .env will name: fail here, not once the container is stopped
+  docker pull --quiet "$image:$next"
   cid=$(compose ps -q "$service")
-  if [ -z "$cid" ]; then
-    warning "no running $service container: a rollback would rebuild the previous commit"
+  if [ -n "$cid" ]; then prev=$(docker inspect --format "$VERSION_LABEL" "$cid"); fi
+  prev=${prev:-$(env_version "$variable")}
+  output "prev=$prev"
+  output "next=$next"
+  if [ "$prev" = "$next" ] && [ "$(env_version "$variable")" = "$next" ]; then
+    output "changed=false"
+    notice "$service already at $next, nothing to deploy"
     return 0
   fi
-  docker tag "$(docker inspect --format '{{.Image}}' "$cid")" "$image:previous"
-  notice "running $service image saved as $image:previous"
+  output "changed=true"
+  notice "$service: ${prev:-none} -> $next"
 }
 
 # Applied migrations; 0 before the very first one.
@@ -54,6 +128,8 @@ migration_count() {
 # untouched, and the current container was never stopped.
 migrate() {
   local before after rc=0
+  # The shell wins over .env, which still names the version that is serving
+  export API_VERSION=$1
   before=$(migration_count)
   compose run --rm --no-deps -T api npm run --silent db:migrate || rc=$?
   after=$(migration_count)
@@ -86,18 +162,11 @@ check() {
 }
 
 rollback() {
-  local service=$1 image
-  shift
-  image=$(image_of "$service")
-  if docker image inspect "$image:previous" >/dev/null 2>&1; then
-    docker tag "$image:previous" "$image:latest"
-    compose up -d --no-build "$service"
-  else
-    warning "no $image:previous, rebuilding the previous commit"
-    compose up -d --build "$service"
-  fi
+  local service=$1 version=$2
+  shift 2
+  start_version "$service" "$version"
   if check "$@"; then
-    warning "$service rolled back to the previous release"
+    warning "$service rolled back to $version"
     return 0
   fi
 
@@ -122,11 +191,12 @@ rollback() {
   return 1
 }
 
-cmd=${1:?usage: $0 save-image|migrate|check|rollback ...}
+cmd=${1:?usage: $0 resolve|migrate|up|check|rollback ...}
 shift
 case "$cmd" in
-  save-image) save_image "$@" ;;
-  migrate) migrate ;;
+  resolve) resolve "$@" ;;
+  migrate) migrate "$@" ;;
+  up) start_version "$@" ;;
   check) check "$@" ;;
   rollback) rollback "$@" ;;
   *) echo "unknown command $cmd" >&2; exit 2 ;;

@@ -177,7 +177,7 @@ rm -rf /var/backups/keimelion/work/manual
 
 Needs: the NAS and the restic password (password manager).
 
-1. New Debian 13 machine: Docker, user in the `docker` group, clone the four repos as in
+1. New Debian 13 machine: Docker, user in the `docker` group, clone Keimelion-Infra as in
    the README "Initial setup", **without** starting the stack.
 2. Install restic, restore the server key for the NAS (or generate a new one and authorise
    it on the NAS), recreate the `keimelion-nas` alias in `~/.ssh/config`.
@@ -187,12 +187,13 @@ Needs: the NAS and the restic password (password manager).
    mkdir -p secrets && (umask 077; cat >secrets/restic-password)   # paste the password, Ctrl-D
    export RESTIC_PASSWORD_FILE=$PWD/secrets/restic-password
    restic -r sftp:keimelion-nas:/keimelion-backup/restic restore latest --host keimelion --target /tmp/dr
-   cp /tmp/dr/home/*/keimelion-integration/Keimelion-Infra/.env .env && chmod 600 .env
+   cp /tmp/dr/home/*/keimelion-integration/Keimelion-Infra/.env .env
+   sudo chgrp keimelion-stack .env && chmod 660 .env   # written by the deploys (app versions)
    sudo scripts/setup-data-dirs.sh
    cp -a /tmp/dr/home/*/keimelion-integration/Keimelion-Infra/data/uploads/. data/uploads/
    ```
    (adapt `BACKUP_ROOT`, `RESTIC_PASSWORD_FILE` in `.env` if the paths changed)
-4. Start the stack (`docker compose up -d --build`): the API creates an empty schema.
+4. Start the stack (`docker compose up -d`, in the app versions named by `.env`): the API creates an empty schema.
 5. `sudo scripts/backup/install.sh`, then
    `scripts/backup/init-repos.sh` (keeps the NAS repository, creates a new local one) and
    `scripts/backup/db-restore.sh --from offsite --skip-safety-backup`.

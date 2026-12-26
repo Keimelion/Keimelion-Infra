@@ -76,7 +76,7 @@ cat >&2 <<EOF
 
   Snapshot   : $(manifest created_at)  (tag $(manifest tag))
   Content    : $(manifest tables) tables, $(manifest uploads_files) uploads, Postgres $(manifest postgres_version)
-  API commit : $(manifest api_commit)
+  API image  : $(manifest api_image)
   Target     : database "$DB" on $(hostname) — the API will be stopped during the swap
   Uploads    : $([ "$WITH_UPLOADS" = true ] && echo "missing files copied into data/uploads" || echo "untouched")
 
