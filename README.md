@@ -77,13 +77,20 @@ With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
 ### Google sign-in
 
 "Continue with Google" shows in the web app once `.env` holds `GOOGLE_CLIENT_ID` and
-`GOOGLE_CLIENT_SECRET`, both or none. They come from an OAuth client of type "Web application" in
-the Google Cloud console, one per stack, with a single authorized redirect URI:
+`GOOGLE_CLIENT_SECRET`, both or none. They come from the
+[Google Auth Platform](https://console.cloud.google.com/auth/overview):
 
-- pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`
-- production: `https://app.keimelion.app/auth/google/callback`
+1. **Audience**: user type "External". "Personal" lets in nobody but the account that created the
+   project, and cannot be changed afterwards. For production, click "Publish app".
+2. **Clients**: one client of type "Web application" per stack, with its authorized redirect URI.
+   Google shows the secret once, at creation.
+   - pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`, plus
+     `http://localhost:3002/auth/google/callback` to use the same client in local development
+   - production: `https://app.keimelion.app/auth/google/callback`
+3. **Branding** (optional): Google shows the name and logo of the app only after it has verified
+   them.
 
-Apply them with `docker compose up -d --no-deps api web`.
+Apply the two values with `docker compose up -d --no-deps api web`.
 
 ## Updating
 
