@@ -74,6 +74,17 @@ With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
 `EMAIL_FROM` is empty, and the API refuses to start if `LANDING_URL` is a local URL while
 `EMAIL_PROVIDER` is not `log`. Outside production, emails are written to the API log.
 
+### Google sign-in
+
+"Continue with Google" shows in the web app once `.env` holds `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET`, both or none. They come from an OAuth client of type "Web application" in
+the Google Cloud console, one per stack, with a single authorized redirect URI:
+
+- pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`
+- production: `https://app.keimelion.app/auth/google/callback`
+
+Apply them with `docker compose up -d --no-deps api web`.
+
 ## Updating
 
 Automatic, through GitHub Actions on the self-hosted runner (health check + rollback):
