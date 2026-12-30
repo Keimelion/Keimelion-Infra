@@ -81,14 +81,17 @@ With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
 [Google Auth Platform](https://console.cloud.google.com/auth/overview):
 
 1. **Audience**: user type "External". "Personal" lets in nobody but the account that created the
-   project, and cannot be changed afterwards. For production, click "Publish app".
+   project, and cannot be changed afterwards. The app starts in testing: only the accounts listed
+   under "Test users" can sign in (100 at most), so add yours. Click "Publish app" before opening
+   production to everyone.
 2. **Clients**: one client of type "Web application" per stack, with its authorized redirect URI.
    Google shows the secret once, at creation.
    - pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`, plus
      `http://localhost:3002/auth/google/callback` to use the same client in local development
    - production: `https://app.keimelion.app/auth/google/callback`
-3. **Branding** (optional): Google shows the name and logo of the app only after it has verified
-   them.
+3. **Branding**: a published app needs the links to its home page, privacy policy
+   (`/fr/legal#privacy`) and terms (`/fr/legal#terms`). Google shows its name and logo to visitors
+   only after it has verified them, which is optional.
 
 Apply the two values with `docker compose up -d --no-deps api web`.
 
