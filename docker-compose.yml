@@ -91,6 +91,9 @@ services:
     logging: *logging
     depends_on:
       - api
+    environment:
+      # "Continue with Google": the client the API also uses. Empty hides the button.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     ports:
       # The app listens on 3002 inside its container, like the landing in its own
       - "127.0.0.1:${WEB_PORT:-3003}:3002"
