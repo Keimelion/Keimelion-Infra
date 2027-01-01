@@ -87,8 +87,6 @@ jobs:
               APP=api; ARGS=() ;;
             Keimelion-Backoffice)
               APP=backoffice; ARGS=("NEXT_PUBLIC_API_URL=$API" "GIT_SHA=$GIT_SHA") ;;
-            Keimelion-Landing)
-              APP=landing; ARGS=("PUBLIC_API_BASE_URL=$API" "GIT_SHA=$GIT_SHA") ;;
             Keimelion-Web)
               APP=web
               ARGS=("NEXT_PUBLIC_API_URL=$API" "NEXT_PUBLIC_WEB_APP_URL=$WEB" "NEXT_PUBLIC_EXTENSION_ID=$EXTENSION_ID" "GIT_SHA=$GIT_SHA")

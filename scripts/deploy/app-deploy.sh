@@ -35,7 +35,6 @@ image_of() {
   case "$1" in
     api) echo ghcr.io/keimelion/api ;;
     back) echo ghcr.io/keimelion/backoffice ;;
-    landing) echo ghcr.io/keimelion/landing ;;
     web) echo ghcr.io/keimelion/web ;;
     *) error "no image for service $1" >&2; return 1 ;;
   esac
@@ -44,7 +43,6 @@ variable_of() {
   case "$1" in
     api) echo API_VERSION ;;
     back) echo BACKOFFICE_VERSION ;;
-    landing) echo LANDING_VERSION ;;
     web) echo WEB_VERSION ;;
     *) error "no version variable for service $1" >&2; return 1 ;;
   esac

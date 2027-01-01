@@ -1,6 +1,6 @@
 # CI, release & deploy
 
-One process, identical for the four app repos (API, Back-office, Landing, Web) and the
+One process, identical for the three app repos (API, Back-office, Web) and the
 browser extension (Keimelion-Extension).
 The logic lives in the **reusable workflows** of this repo; each app repo holds the
 same thin callers, **identical** except the `needs` of the `image` job of `ci.yml` (repos with e2e
@@ -23,7 +23,7 @@ Formatting is enforced the same way in API, Back-office and Web: `format`
 (`prettier --write .`) and `format:check` (`prettier --check .`, run first by
 `node-ci.yml`), `lint-staged` running Prettier on the staged files from `.husky/pre-commit`,
 and a `.prettierignore` covering generated files (`CHANGELOG.md` and `package-lock.json`
-written by releases, build output). A repo without `format:check` (Landing) skips it.
+written by releases, build output).
 
 Repo-specific values (compose service, health URL, image name, build args) are resolved in
 `deploy.yml` and `docker-publish.yml` from the repo name — they sit here next to `docker-compose.yml`. Callers pin an exact tag of
@@ -67,7 +67,7 @@ the tip of `dev`.
 ### Docker images
 
 `docker-publish.yml` builds the image of each app once, in its own CI, and pushes it to
-`ghcr.io/keimelion/{api,backoffice,landing,web}` with provenance and SBOM attestations. The
+`ghcr.io/keimelion/{api,backoffice,web}` with provenance and SBOM attestations. The
 server only pulls: it holds no app repo and compiles nothing.
 
 | Built from | Immutable tags | Moving tag | Deployed to |
@@ -236,9 +236,9 @@ A tag is cut as soon as a PR is merged here, so test from the PR branch first:
   could otherwise add a job `runs-on: [self-hosted, keimelion]` and run code on
   milky-way. If the plan allows runner groups, restrict the `keimelion` runner to
   the `Keimelion-Infra/.github/workflows/deploy.yml` workflow.
-- **Branches & merge methods** (all four app repos and the extension): default branch `dev`; allow
+- **Branches & merge methods** (all three app repos and the extension): default branch `dev`; allow
   *squash* (feature PRs) **and** *merge commits* (release PRs).
-- **Release GitHub App** `keimelion-release` (owned by the org, installed on the four
+- **Release GitHub App** `keimelion-release` (owned by the org, installed on the three
   app repos and the extension): *Contents*, *Issues*, *Pull requests* read & write. Its credentials are the
   org secrets `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`; without them the release
   falls back to `GITHUB_TOKEN` (which cannot bypass rulesets).
@@ -253,7 +253,7 @@ A tag is cut as soon as a PR is merged here, so test from the PR branch first:
   extension, embedded in the production web app. Without it the web app ignores the extension.
 - **Rulesets** are versioned in `github/rulesets/<kind>/` and applied with
   `scripts/apply-rulesets.sh [repo...]` (create or update by name; needs repo admin):
-  - `apps/` (API, Back-office, Landing, Web, Extension) — `main`: PR required, **merge commit only**
+  - `apps/` (API, Back-office, Web, Extension) — `main`: PR required, **merge commit only**
     (release PRs); `dev`: **squash only** (feature PRs); both require
     the `ci` + `pr-title` checks; the release App is the only bypass actor (release commit
     + tag on `main`, fast-forward of `dev`, or merge of `main` into `dev` if it moved)
