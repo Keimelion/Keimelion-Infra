@@ -269,7 +269,6 @@ this repo (dashboard, not Git) because the setup predates the project:
    | keimelion.zalbani.dev         | backward.zalbani.dev   |
    | admin.keimelion.zalbani.dev   | backward.zalbani.dev   |
    | api.keimelion.zalbani.dev     | backward.zalbani.dev   |
-   | app.keimelion.zalbani.dev     | backward.zalbani.dev   |
 
    The production hostnames (`keimelion.app` zone) point to the same home public IP:
    `keimelion.app`, `www.keimelion.app`, `admin.keimelion.app`, `api.keimelion.app`.
@@ -312,10 +311,10 @@ The stack is reachable in two ways from the LAN:
 - Plain-HTTP LAN fallback (useful for low-level debug, or when the NAS
   reverse proxy is down). Add this line to `/etc/hosts` on each client:
   ```
-  192.168.1.102   keimelion.local admin.keimelion.local api.keimelion.local app.keimelion.local
+  192.168.1.102   keimelion.local admin.keimelion.local api.keimelion.local
   ```
   Then: http://keimelion.local:8080, http://admin.keimelion.local:8080,
-  http://api.keimelion.local:8080, http://app.keimelion.local:8080. http://192.168.1.102:8080 redirects to the landing.
+  http://api.keimelion.local:8080. http://192.168.1.102:8080 redirects to the web app.
   Caveat: the front-end bundles call `https://api.keimelion.zalbani.dev`
   (baked at build time), and the API's CORS allow-list does not include the
   `.local` origins, so opening a front via `.local` from a browser gives a

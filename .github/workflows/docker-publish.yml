@@ -69,7 +69,7 @@ jobs:
           case "$BRANCH" in
             dev)
               CHANNEL=dev
-              API=https://api.keimelion.zalbani.dev; WEB=https://app.keimelion.zalbani.dev
+              API=https://api.keimelion.zalbani.dev; WEB=https://keimelion.zalbani.dev
               # Shown next to the version in the pre-prod footers; production shows the release only.
               GIT_SHA=${SHA::7}
               # The store build of the extension only accepts the production web app

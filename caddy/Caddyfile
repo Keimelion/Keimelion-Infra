@@ -21,31 +21,9 @@
 	}
 }
 
-# The landing rate-limits on the leftmost X-Forwarded-For value and forwards it to the API: pass
-# it the client IP alone, otherwise a visitor can choose that value and get around the limits.
-(landing_upstream) {
-	reverse_proxy landing:3002 {
-		header_up X-Forwarded-For {client_ip}
-	}
-}
-
 # Pre-prod only: keep search engines away, the production is keimelion.app.
 (noindex) {
 	header X-Robots-Tag "noindex, nofollow"
-}
-
-# Landing only (the Backoffice sets its own in next.config.ts). Every landing script is a
-# same-origin file, so scripts need no 'unsafe-inline'; styles keep it for the style attributes
-# and the ClientRouter view transitions.
-(landing_security_headers) {
-	header {
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		Permissions-Policy "camera=(), microphone=(), geolocation=(), browsing-topics=()"
-		Cross-Origin-Opener-Policy "same-origin"
-	}
 }
 
 # -----------------------------------------------------------------------------
@@ -54,24 +32,22 @@
 #       → http://192.168.1.102:8080 → here, routed by Host.
 # -----------------------------------------------------------------------------
 
+# Web app (owners, editors, guests): security headers set by the app (next.config.ts).
 http://keimelion.zalbani.dev {
 	log
 	import noindex
-	import landing_security_headers
-	import landing_upstream
+
+	# Privacy policy paths the API puts in its emails (mail.links.ts), from the former landing.
+	redir /politique-de-confidentialite /fr/legal#privacy permanent
+	redir /en/privacy-policy /en/legal#privacy permanent
+
+	reverse_proxy web:3002
 }
 
 http://admin.keimelion.zalbani.dev {
 	log
 	import noindex
 	reverse_proxy back:3001
-}
-
-# Web app (owners, editors, guests): security headers set by the app (next.config.ts).
-http://app.keimelion.zalbani.dev {
-	log
-	import noindex
-	reverse_proxy web:3002
 }
 
 http://api.keimelion.zalbani.dev {
@@ -91,16 +67,11 @@ http://api.keimelion.zalbani.dev {
 # -----------------------------------------------------------------------------
 
 http://keimelion.local {
-	import landing_security_headers
-	import landing_upstream
+	reverse_proxy web:3002
 }
 
 http://admin.keimelion.local {
 	reverse_proxy back:3001
-}
-
-http://app.keimelion.local {
-	reverse_proxy web:3002
 }
 
 http://api.keimelion.local {

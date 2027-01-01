@@ -44,7 +44,7 @@ jobs:
           case "$DEPLOY_ENV" in
             preprod)
               CHANNEL=dev;    STACK_DIR=/home/zalbani/keimelion-integration; BACKUP_UNIT_PREFIX=keimelion
-              API=https://api.keimelion.zalbani.dev; ADMIN=https://admin.keimelion.zalbani.dev; LANDING=https://keimelion.zalbani.dev; WEB=https://app.keimelion.zalbani.dev ;;
+              API=https://api.keimelion.zalbani.dev; ADMIN=https://admin.keimelion.zalbani.dev; LANDING=https://keimelion.zalbani.dev; WEB=https://keimelion.zalbani.dev ;;
             production)
               CHANNEL=latest; STACK_DIR=/home/zalbani/keimelion-prod; BACKUP_UNIT_PREFIX=keimelion-prod
               API=https://api.keimelion.app; ADMIN=https://admin.keimelion.app; LANDING=https://keimelion.app; WEB=https://keimelion.app ;;

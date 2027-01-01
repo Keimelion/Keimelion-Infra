@@ -86,7 +86,7 @@ With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
    production to everyone.
 2. **Clients**: one client of type "Web application" per stack, with its authorized redirect URI.
    Google shows the secret once, at creation.
-   - pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`, plus
+   - pre-prod: `https://keimelion.zalbani.dev/auth/google/callback`, plus
      `http://localhost:3002/auth/google/callback` to use the same client in local development
    - production: `https://keimelion.app/auth/google/callback`
 3. **Branding**: a published app needs the links to its home page, privacy policy
@@ -115,9 +115,8 @@ and the runbook, "App versions", for an app.
 
 The stack is reachable at:
 
-- https://keimelion.zalbani.dev           (landing)
+- https://keimelion.zalbani.dev           (web app)
 - https://admin.keimelion.zalbani.dev     (back-office)
-- https://app.keimelion.zalbani.dev       (web app)
 - https://api.keimelion.zalbani.dev       (API + `/uploads/*`)
 
 Flow: Cloudflare DNS (CNAME → `backward.zalbani.dev`) → home router (:443 and
@@ -126,8 +125,7 @@ HTTP-01) → `http://192.168.1.102:8080` → Caddy on milky-way. The NAS, DNS
 records and reverse-proxy entries are configured outside this repo
 (dashboard-managed); see `docs/runbook.md`, "Cloudflare / NAS exposure".
 
-This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:80`, where the web
-app takes the place of the landing, see
+This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:80`, see
 `docs/runbook.md`, "Production stack".
 
 ## Services
@@ -143,7 +141,7 @@ app takes the place of the landing, see
 
 Caddy routes by hostname and stays in plain HTTP. TLS for `*.keimelion.zalbani.dev`
 is terminated upstream by the Synology NAS (reverse proxy + Let's Encrypt), which
-forwards to `http://192.168.1.102:8080` where Caddy dispatches to `landing:3002`,
+forwards to `http://192.168.1.102:8080` where Caddy dispatches to
 `back:3001`, `web:3002` or `api:3000` (+ `/uploads/*` served from `data/uploads`). LAN hostnames
 `*.keimelion.local` are kept as a plain-HTTP fallback via `/etc/hosts`.
 The debug ports (api/back/landing/web/postgres) are bound to loopback — see the runbook
