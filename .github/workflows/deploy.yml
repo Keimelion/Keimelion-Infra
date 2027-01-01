@@ -47,7 +47,7 @@ jobs:
               API=https://api.keimelion.zalbani.dev; ADMIN=https://admin.keimelion.zalbani.dev; LANDING=https://keimelion.zalbani.dev; WEB=https://app.keimelion.zalbani.dev ;;
             production)
               CHANNEL=latest; STACK_DIR=/home/zalbani/keimelion-prod; BACKUP_UNIT_PREFIX=keimelion-prod
-              API=https://api.keimelion.app; ADMIN=https://admin.keimelion.app; LANDING=https://keimelion.app; WEB=https://app.keimelion.app ;;
+              API=https://api.keimelion.app; ADMIN=https://admin.keimelion.app; LANDING=https://keimelion.app; WEB=https://keimelion.app ;;
             *) echo "::error::Unknown environment $DEPLOY_ENV"; exit 1 ;;
           esac
           # First URL: health endpoint (waited for); the others: smoke tests reading real

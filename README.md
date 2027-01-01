@@ -88,7 +88,7 @@ With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
    Google shows the secret once, at creation.
    - pre-prod: `https://app.keimelion.zalbani.dev/auth/google/callback`, plus
      `http://localhost:3002/auth/google/callback` to use the same client in local development
-   - production: `https://app.keimelion.app/auth/google/callback`
+   - production: `https://keimelion.app/auth/google/callback`
 3. **Branding**: a published app needs the links to its home page, privacy policy
    (`/fr/legal#privacy`) and terms (`/fr/legal#terms`). Google shows its name and logo to visitors
    only after it has verified them, which is optional.
@@ -126,7 +126,8 @@ HTTP-01) → `http://192.168.1.102:8080` → Caddy on milky-way. The NAS, DNS
 records and reverse-proxy entries are configured outside this repo
 (dashboard-managed); see `docs/runbook.md`, "Cloudflare / NAS exposure".
 
-This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:80`, see
+This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:80`, where the web
+app takes the place of the landing, see
 `docs/runbook.md`, "Production stack".
 
 ## Services

@@ -76,7 +76,7 @@ jobs:
               EXTENSION_ID= ;;
             main)
               CHANNEL=latest
-              API=https://api.keimelion.app; WEB=https://app.keimelion.app
+              API=https://api.keimelion.app; WEB=https://keimelion.app
               GIT_SHA=
               RELEASE=$(git tag --points-at HEAD --list 'v*' | head -n 1)
               if [ -n "$RELEASE" ]; then TAGS=("${RELEASE#v}" "${TAGS[@]}"); fi ;;
