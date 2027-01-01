@@ -41,10 +41,6 @@ http://keimelion.app {
 	log
 	import https_only
 
-	# Privacy policy paths the API puts in its emails (mail.links.ts), from the former landing.
-	redir /politique-de-confidentialite /fr/legal#privacy permanent
-	redir /en/privacy-policy /en/legal#privacy permanent
-
 	reverse_proxy web:3002
 }
 

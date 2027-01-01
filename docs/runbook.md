@@ -44,7 +44,7 @@ Fallback without CI (runner down):
 ```bash
 cd ~/keimelion-integration/Keimelion-Infra
 scripts/deploy/app-deploy.sh resolve api dev      # production: latest. Prints next=<version>
-scripts/deploy/app-deploy.sh up api <version>     # or back / landing / web
+scripts/deploy/app-deploy.sh up api <version>     # or back / web
 ```
 
 For the API, take a backup first (`sudo systemctl start --wait keimelion-db-backup@manual`):
@@ -68,12 +68,12 @@ in the container through the host, and `caddy reload` picks them up.
 ## App versions
 
 The app images are built by the CI of each app repo and pulled from GHCR
-(`ghcr.io/keimelion/{api,backoffice,landing,web}`, public: no login on the server). Tags, see
+(`ghcr.io/keimelion/{api,backoffice,web}`, public: no login on the server). Tags, see
 [release-process.md](release-process.md#docker-images): `dev-<sha>` for the pre-prod,
 `X.Y.Z` or `main-<sha>` for the production.
 
-`.env` names the version of each app (`API_VERSION`, `BACKOFFICE_VERSION`, `LANDING_VERSION`,
-`WEB_VERSION`) and the deploys update it. The runner user must be able to write it:
+`.env` names the version of each app (`API_VERSION`, `BACKOFFICE_VERSION`, `WEB_VERSION`) and the
+deploys update it. The runner user must be able to write it:
 
 ```bash
 sudo chgrp keimelion-stack .env && chmod 660 .env
@@ -82,7 +82,7 @@ sudo chgrp keimelion-stack .env && chmod 660 .env
 To run a given version, for example to go back to an older release:
 
 ```bash
-scripts/deploy/app-deploy.sh up landing 1.2.0
+scripts/deploy/app-deploy.sh up web 1.2.0
 ```
 
 The next deploy of the app moves it forward again. For the API, an older version only works if
@@ -207,7 +207,7 @@ a ticket, a commit or a log.
 | Checkout (`Keimelion-Infra`) in | `/home/zalbani/keimelion-integration` | `/home/zalbani/keimelion-prod` |
 | Compose project | `keimelion` | `keimelion-prod` (`COMPOSE_PROJECT_NAME` in `.env`) |
 | Caddy | `:8080`, `caddy/` | `:80`, `caddy-prod/` |
-| Debug ports (API, back, landing, web, Postgres) | 3000, 3001, 3002, 3003, 5432 | 3100, 3101, 3102, 3103, 5433 |
+| Debug ports (API, back, web, Postgres) | 3000, 3001, 3003, 5432 | 3100, 3101, 3103, 5433 |
 | Units | `keimelion-*` | `keimelion-prod-*` |
 | Backups | `/var/backups/keimelion`, `restic` on the NAS | `/var/backups/keimelion-prod`, `restic-prod` on the NAS |
 
@@ -223,21 +223,16 @@ the production is skipped while `/home/zalbani/keimelion-prod/Keimelion-Infra/.e
 
 ## Public URLs are baked in at build time
 
-`NEXT_PUBLIC_API_URL` (and the landing's `PUBLIC_API_BASE_URL`, the web app's
-`NEXT_PUBLIC_WEB_APP_URL` and `NEXT_PUBLIC_EXTENSION_ID`) is inlined
-into the browser bundle when the CI builds the image: nothing in `.env` changes it. The URLs of
-each stack are set in `docker-publish.yml`, the extension id in the `EXTENSION_ID` Actions
-variable of Keimelion-Web (production only). A new value reaches the browser with the next
+`NEXT_PUBLIC_API_URL` (and the web app's `NEXT_PUBLIC_WEB_APP_URL` and
+`NEXT_PUBLIC_EXTENSION_ID`) is inlined into the browser bundle when the CI builds the image:
+nothing in `.env` changes it. The URLs of each stack are set in `docker-publish.yml`, the
+extension id in the `EXTENSION_ID` Actions variable of Keimelion-Web (production only). A new value reaches the browser with the next
 image, so with a new commit: a version already published is never rebuilt.
-
-## Landing language redirect
-
-The redirect to `/en/` based on the browser language (defined in `vercel.json`) is not active in the Docker image. Port it to the Caddyfile when exposing to the internet.
 
 ## Networking & firewall
 
 - Docker publishes ports through its own iptables rules (NAT + `FORWARD` chain, filterable only in `DOCKER-USER`), not through `INPUT`: **UFW rules do not apply to published ports**.
-- Debug ports (api 3000, back 3001, landing 3002, web 3003, postgres 5432) are deliberately bound to `127.0.0.1`: reach them through an SSH tunnel from a dev workstation.
+- Debug ports (api 3000, back 3001, web 3003, postgres 5432) are deliberately bound to `127.0.0.1`: reach them through an SSH tunnel from a dev workstation.
 - Caddy (pre-prod `:8080`, production `:80`) is bound to `0.0.0.0`. It is the only entry point from the LAN **and** from the NAS reverse proxy, routing by `Host` header (see "Cloudflare / NAS exposure" and "Access from a LAN client"). UFW is currently **inactive**.
 - The home router forwards `:80` and `:443` to the Synology NAS (`192.168.1.100`), which handles TLS for `*.zalbani.dev`. No port is forwarded directly to milky-way (`192.168.1.102`).
 
@@ -287,7 +282,8 @@ this repo (dashboard, not Git) because the setup predates the project:
 
    Every Keimelion service goes through its stack's Caddy, which routes by `Host`: a new
    service needs no new port, only a reverse-proxy entry on the existing one. The debug
-   ports (3000-3003, 3100-3103) are bound to `127.0.0.1` and never a reverse-proxy target.
+   ports (3000, 3001, 3003 and 3100, 3101, 3103) are bound to `127.0.0.1` and never a
+   reverse-proxy target.
 
    "Create → WebSocket" preset enabled so `Upgrade` / `Connection` headers pass through. DSM preserves the original `Host`
    header (nginx `proxy_set_header Host $host`), which lets Caddy dispatch.

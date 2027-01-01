@@ -1,7 +1,7 @@
 # Keimelion-Infra
 
 Versioned, reproducible configuration of the Keimelion home server (`milky-way`):
-Postgres + API + Back-office + Landing + Web app orchestrated by Docker Compose, restarted
+Postgres + API + Back-office + Web app orchestrated by Docker Compose, restarted
 automatically on boot.
 
 This repo contains **no application code** and **no secrets**: it runs the images each app
@@ -67,11 +67,11 @@ The API reads these variables from `.env` (the `api` service loads it through `e
 | `EMAIL_PROVIDER` | Mail adapter used by the API (default: `resend`) |
 | `EMAIL_API_KEY` | Provider API key. Secret: never commit or log it |
 | `EMAIL_FROM` | Sender address, on `keimelion.app` |
-| `LANDING_URL` | Public landing URL the emails link to: `https://keimelion.zalbani.dev` (pre-prod), `https://keimelion.app` (production) |
+| `WEB_APP_URL` | Public web app URL the emails link to: `https://keimelion.zalbani.dev` (pre-prod), `https://keimelion.app` (production) |
 | `APP_URL` | Public API URL; the email images are served from `APP_URL/assets/mail/*` |
 
 With `NODE_ENV=production`, a send fails and logs an error if `EMAIL_API_KEY` or
-`EMAIL_FROM` is empty, and the API refuses to start if `LANDING_URL` is a local URL while
+`EMAIL_FROM` is empty, and the API refuses to start if `WEB_APP_URL` is a local URL while
 `EMAIL_PROVIDER` is not `log`. Outside production, emails are written to the API log.
 
 ### Google sign-in
@@ -135,7 +135,6 @@ This is the pre-prod. The production runs on `keimelion.app` through Caddy on `:
 | postgres  | 127.0.0.1:5432         | postgres:18.6-alpine      |
 | api       | 127.0.0.1:${API_PORT}  | ghcr.io/keimelion/api     |
 | back      | 127.0.0.1:${BACK_PORT} | ghcr.io/keimelion/backoffice |
-| landing   | 127.0.0.1:${LANDING_PORT}| ghcr.io/keimelion/landing |
 | web       | 127.0.0.1:${WEB_PORT}  | ghcr.io/keimelion/web (profile `web`, see `.env.example`) |
 | caddy     | 0.0.0.0:8080           | caddy:2-alpine            |
 
@@ -144,7 +143,7 @@ is terminated upstream by the Synology NAS (reverse proxy + Let's Encrypt), whic
 forwards to `http://192.168.1.102:8080` where Caddy dispatches to
 `back:3001`, `web:3002` or `api:3000` (+ `/uploads/*` served from `data/uploads`). LAN hostnames
 `*.keimelion.local` are kept as a plain-HTTP fallback via `/etc/hosts`.
-The debug ports (api/back/landing/web/postgres) are bound to loopback — see the runbook
+The debug ports (api/back/web/postgres) are bound to loopback — see the runbook
 ("Networking & firewall", "Access from a LAN client").
 
 All services use `restart: unless-stopped` and Docker is enabled at boot

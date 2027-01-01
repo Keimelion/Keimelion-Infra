@@ -69,19 +69,6 @@ services:
     ports:
       - "127.0.0.1:${BACK_PORT:-3001}:3001"
 
-  landing:
-    image: ghcr.io/keimelion/landing:${LANDING_VERSION:?set it in .env, see .env.example}
-    restart: unless-stopped
-    logging: *logging
-    depends_on:
-      - api
-    environment:
-      # Server-side waitlist calls stay on the Docker network: through Caddy, the visitor IP
-      # the landing forwards would be replaced by its own and all visitors share one rate limit
-      API_INTERNAL_URL: http://api:3000
-    ports:
-      - "127.0.0.1:${LANDING_PORT:-3002}:3002"
-
   # Opt-in per stack (COMPOSE_PROFILES=web in .env). Its own deploy targets it by name, which
   # starts it whatever the active profiles.
   web:
@@ -95,7 +82,7 @@ services:
       # "Continue with Google": the client the API also uses. Empty hides the button.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     ports:
-      # The app listens on 3002 inside its container, like the landing in its own
+      # The app listens on 3002 inside its container
       - "127.0.0.1:${WEB_PORT:-3003}:3002"
 
   caddy:
@@ -105,7 +92,6 @@ services:
     depends_on:
       - api
       - back
-      - landing
     ports:
       - "${CADDY_PORT:-80}:80"
     volumes:
