@@ -272,8 +272,8 @@ this repo (dashboard, not Git) because the setup predates the project:
    | app.keimelion.zalbani.dev     | backward.zalbani.dev   |
 
    The production hostnames (`keimelion.app` zone) point to the same home public IP:
-   `keimelion.app`, `www.keimelion.app`, `admin.keimelion.app`, `api.keimelion.app`,
-   `app.keimelion.app`.
+   `keimelion.app`, `www.keimelion.app`, `admin.keimelion.app`, `api.keimelion.app`.
+   The web app answers on `keimelion.app`; `www.` redirects to it.
 
 2. **Home router port forwards**: `80/tcp` and `443/tcp` → `192.168.1.100` (NAS).
 
